@@ -1,0 +1,55 @@
+module cli_stats
+
+import services/common
+
+// Broker totals and every destination with its counters.
+// Args: rest (base URL), user, password (an ADMIN user), (none).
+workflow stats {
+  start: Login
+
+  state Login {
+    let loginUrl = "${args.rest}/api/connections"
+    action kqm/rest.Call(config: {method: "POST", url: $loginUrl, body: {clientId: "kqm-cli", username: $args.user, password: $args.password}}) as session
+    on success -> Read
+    on fail -> Fail
+  }
+
+  state Read {
+    let destsUrl = "${args.rest}/api/admin/destinations"
+    action kqm/rest.Call(config: {url: $destsUrl, token: $session.data.token}) as dests
+    on success -> Totals
+    on fail -> LogoutThenFail
+  }
+
+  state Totals {
+    let statsUrl = "${args.rest}/api/admin/stats"
+    action kqm/rest.Call(config: {url: $statsUrl, token: $session.data.token}) as totals
+    on success -> Logout
+    on fail -> LogoutThenFail
+  }
+
+  state Logout {
+    let logoutUrl = "${args.rest}/api/connections/${session.data.connectionId}"
+    action kqm/rest.Call(config: {method: "DELETE", url: $logoutUrl, token: $session.data.token}) as left
+    on success -> Finish
+    on fail -> Finish
+  }
+
+  // Do not leave the admin session open when the read failed.
+  state LogoutThenFail {
+    let logoutUrl = "${args.rest}/api/connections/${session.data.connectionId}"
+    action kqm/rest.Call(config: {method: "DELETE", url: $logoutUrl, token: $session.data.token}) as left
+    on success -> Fail
+    on fail -> Fail
+  }
+
+  state Finish {
+    action services/common/response.Response(value: {destinations: $dests.data.destinations, connections: $totals.data.connections, destinationCount: $totals.data.destinations, time: $totals.data.time}, statusCode: 200) as response
+    end ok
+  }
+
+  state Fail {
+    action services/common/response.Response(value: {error: $error.message}, statusCode: 502) as errorResponse
+    end fail
+  }
+}

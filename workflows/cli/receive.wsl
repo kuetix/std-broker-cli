@@ -1,0 +1,43 @@
+module cli_receive
+
+import services/common
+
+// Take one message (accepted on receipt) or answer {found: false} after the
+// timeout. Args: address, timeoutMs, durable, plus the connection keys.
+workflow receive {
+  start: Connect
+
+  state Connect {
+    action amqp/conn.Open(config: $args) as conn
+    on success -> Take
+    on fail -> Fail
+  }
+
+  state Take {
+    action amqp/consumer.Take(handle: $conn.handle, address: $args.address, config: $args) as got
+    on success -> Disconnect
+    on fail -> DisconnectThenFail
+  }
+
+  state Disconnect {
+    action amqp/conn.Close(handle: $conn.handle) as closed
+    on success -> Finish
+    on fail -> Fail
+  }
+
+  state DisconnectThenFail {
+    action amqp/conn.Close(handle: $conn.handle) as closed
+    on success -> Fail
+    on fail -> Fail
+  }
+
+  state Finish {
+    action services/common/response.Response(value: $got, statusCode: 200) as response
+    end ok
+  }
+
+  state Fail {
+    action services/common/response.Response(value: {error: $error.message}, statusCode: 502) as errorResponse
+    end fail
+  }
+}

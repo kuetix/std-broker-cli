@@ -1,0 +1,48 @@
+module cli_peek
+
+import services/common
+
+// Read the oldest pending messages of a queue without consuming or acknowledging them.
+// Args: rest (base URL), user, password (an ADMIN user), queue, max.
+workflow peek {
+  start: Login
+
+  state Login {
+    let loginUrl = "${args.rest}/api/connections"
+    action kqm/rest.Call(config: {method: "POST", url: $loginUrl, body: {clientId: "kqm-cli", username: $args.user, password: $args.password}}) as session
+    on success -> Read
+    on fail -> Fail
+  }
+
+  state Read {
+    let browseUrl = "${args.rest}/api/admin/queues/${args.queue}/messages?max=${args.max}"
+    action kqm/rest.Call(config: {url: $browseUrl, token: $session.data.token}) as browsed
+    on success -> Logout
+    on fail -> LogoutThenFail
+  }
+
+  state Logout {
+    let logoutUrl = "${args.rest}/api/connections/${session.data.connectionId}"
+    action kqm/rest.Call(config: {method: "DELETE", url: $logoutUrl, token: $session.data.token}) as left
+    on success -> Finish
+    on fail -> Finish
+  }
+
+  // Do not leave the admin session open when the read failed.
+  state LogoutThenFail {
+    let logoutUrl = "${args.rest}/api/connections/${session.data.connectionId}"
+    action kqm/rest.Call(config: {method: "DELETE", url: $logoutUrl, token: $session.data.token}) as left
+    on success -> Fail
+    on fail -> Fail
+  }
+
+  state Finish {
+    action services/common/response.Response(value: $browsed.data, statusCode: 200) as response
+    end ok
+  }
+
+  state Fail {
+    action services/common/response.Response(value: {error: $error.message}, statusCode: 502) as errorResponse
+    end fail
+  }
+}

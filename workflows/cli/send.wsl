@@ -1,0 +1,45 @@
+module cli_send
+
+import services/common
+
+// Publish one message. Args: address, body, plus the optional keys documented
+// for amqp/producer.Send (subject, correlationId, contentType, ttlMs, durable,
+// properties, ...) and the connection keys (url, user, password).
+workflow send {
+  start: Connect
+
+  state Connect {
+    action amqp/conn.Open(config: $args) as conn
+    on success -> Publish
+    on fail -> Fail
+  }
+
+  state Publish {
+    action amqp/producer.Send(handle: $conn.handle, address: $args.address, body: $args.body, config: $args) as sent
+    on success -> Disconnect
+    on fail -> DisconnectThenFail
+  }
+
+  state Disconnect {
+    action amqp/conn.Close(handle: $conn.handle) as closed
+    on success -> Finish
+    on fail -> Fail
+  }
+
+  // Do not leak the connection when the broker refused the message.
+  state DisconnectThenFail {
+    action amqp/conn.Close(handle: $conn.handle) as closed
+    on success -> Fail
+    on fail -> Fail
+  }
+
+  state Finish {
+    action services/common/response.Response(value: $sent, statusCode: 200) as response
+    end ok
+  }
+
+  state Fail {
+    action services/common/response.Response(value: {error: $error.message}, statusCode: 502) as errorResponse
+    end fail
+  }
+}
